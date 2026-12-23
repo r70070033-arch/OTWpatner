@@ -1,0 +1,69 @@
+name: iOS TestFlight Build
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    env:
+      BUNDLE_ID: com.otwgrocers.partner
+      APP_STORE_APPLE_ID: 6835793134
+      APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      APP_STORE_CONNECT_KEY_IDENTIFIER: ${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}
+      APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+      CERTIFICATE_PRIVATE_KEY: ${{ secrets.CERTIFICATE_PRIVATE_KEY }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Set up Python and Codemagic CLI tools
+        run: |
+          pip3 install --upgrade codemagic-cli-tools
+
+      - name: Initialize keychain and fetch iOS signing files
+        run: |
+          keychain initialize
+          app-store-connect fetch-signing-files "$BUNDLE_ID" \
+            --type IOS_APP_STORE \
+            --create \
+            --certificate-key=@env:CERTIFICATE_PRIVATE_KEY
+          keychain add-certificates
+          xcode-project use-profiles
+
+      - name: Get Flutter packages & patch quill_html_editor
+        run: |
+          flutter pub get
+          sed -i '' 's/const Row(/Row(/g' "$HOME/.pub-cache/hosted/pub.dev/quill_html_editor-2.2.8/lib/src/widgets/edit_table_drop_down.dart"
+
+      - name: Install CocoaPods
+        run: |
+          find . -name "Podfile" -execdir pod install \;
+
+      - name: Build iOS IPA
+        run: |
+          LATEST_BUILD=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID" 2>/dev/null || echo 1)
+          NEXT_BUILD=$((LATEST_BUILD + 1))
+          if [ "$NEXT_BUILD" -le 1 ]; then NEXT_BUILD=2; fi
+          flutter build ipa --release \
+            --build-name=1.0.0 \
+            --build-number="$NEXT_BUILD" \
+            --export-method=app-store
+
+      - name: Upload IPA to TestFlight
+        run: |
+          app-store-connect publish --path build/ios/ipa/*.ipa
+
+      - name: Upload IPA artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-ipa
+          path: build/ios/ipa/*.ipa
