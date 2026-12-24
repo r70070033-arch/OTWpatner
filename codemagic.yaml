@@ -6,6 +6,8 @@ workflows:
     integrations:
       app_store_connect: otw
     environment:
+      groups:
+        - ios
       vars:
         BUNDLE_ID: "com.otwgrocers.partner"
         APP_STORE_APPLE_ID: 6835793134
